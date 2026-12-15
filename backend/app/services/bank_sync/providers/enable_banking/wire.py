@@ -228,6 +228,9 @@ class Balances:
     booked: Decimal | None
     available: Decimal | None
     changed_at: dt.datetime | None
+    currencies: frozenset[str] = frozenset()
+    booked_currency: str | None = None
+    available_currency: str | None = None
 
 
 @dataclass(frozen=True)
@@ -334,6 +337,9 @@ def read_balances(body: bytes) -> Balances:
         booked=booked.balance_amount.amount if booked else None,
         available=available.balance_amount.amount if available else None,
         changed_at=dated.dated if dated else None,
+        currencies=frozenset(item.balance_amount.currency for item in listed),
+        booked_currency=booked.balance_amount.currency if booked else None,
+        available_currency=available.balance_amount.currency if available else None,
     )
 
 
@@ -451,6 +457,17 @@ def _derived_id(day: dt.date, signed: Decimal, description: str, status: str, re
     return f"{fingerprint[:32]}-{repeats[fingerprint]}"
 
 
+def resolve_account_currency(account: WireAccount, balances: Balances | None, currency_exponents: Mapping[str, int]) -> WireAccount:
+    """Resolve an unknown session currency only when balances identify one supported currency"""
+    if account.currency and account.currency.strip() and account.currency != "XXX":
+        return account
+    candidates = {code for code in balances.currencies if code != "XXX" and is_iso_currency_code(code)} if balances else set()
+    currency = next(iter(candidates)) if len(candidates) == 1 else None
+    if currency not in currency_exponents:
+        currency = None
+    return account.model_copy(update={"currency": currency})
+
+
 def external_account(
     account: WireAccount,
     *,
@@ -472,12 +489,21 @@ def external_account(
         balance_at: When the balances were read, used when the bank dates none
         records: The records a fetch brought back for it
     """
+    account = resolve_account_currency(account, balances, currency_exponents)
     currency_raw = account.currency or ""
     currency = currency_raw if is_iso_currency_code(currency_raw) else None
     exponent = currency_exponents.get(currency) if currency else None
-    booked = _minor_units(balances.booked, currency, exponent) if balances and balances.booked is not None else None
+    booked = (
+        _minor_units(balances.booked, currency, exponent)
+        if balances and balances.booked is not None and balances.booked_currency == currency
+        else None
+    )
     available_sent = balances is not None and balances.available is not None
-    available = _minor_units(balances.available, currency, exponent) if balances and balances.available is not None else None
+    available = (
+        _minor_units(balances.available, currency, exponent)
+        if balances and balances.available is not None and balances.available_currency == currency
+        else None
+    )
     return ExternalAccount(
         external_id=account.identification_hash,
         name=_label(account.details) or _label(account.product) or "Account",

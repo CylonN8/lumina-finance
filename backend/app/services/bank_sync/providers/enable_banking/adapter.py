@@ -59,6 +59,7 @@ from app.services.bank_sync.providers.enable_banking.wire import (
     read_balances,
     read_session,
     read_transaction_page,
+    resolve_account_currency,
 )
 from app.services.bank_sync.release import release_credential
 
@@ -440,6 +441,7 @@ class EnableBankingAdapter(ProviderAdapter):
     ) -> _AccountRead:
         """Read one account's balances and every page of its transactions in the window"""
         balances = await self._balances_of(stored, account)
+        account = resolve_account_currency(account, balances, currency_exponents)
         currency_raw = account.currency or ""
         currency = currency_raw if is_iso_currency_code(currency_raw) else None
         exponent = exponent_of(account, currency_exponents)
